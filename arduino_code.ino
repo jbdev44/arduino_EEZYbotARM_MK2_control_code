@@ -1,182 +1,180 @@
-/* 
-Enmre SURK
-input -> 120,50,50
-servolar bu açıya gelir.
-
-
-*/
+/*
+ * EEZYbotARM MK2 - Pilotage par 4 potentiometres
+ * ------------------------------------------------
+ * Carte  : Arduino Nano (ATmega328P)
+ * Bras   : EEZYbotARM MK2 (https://www.thingiverse.com/thing:1454048)
+ *
+ * Chaque potentiometre commande directement un servo :
+ *   A0 -> base        (rotation du bras)        -> D3
+ *   A1 -> epaule      (bras principal, avant/arriere) -> D5
+ *   A2 -> coude       (bras horizontal, haut/bas)     -> D6
+ *   A3 -> pince       (ouverture/fermeture)     -> D9
+ *
+ * Chaine de traitement, a chaque cycle (toutes les LOOP_PERIOD_MS) :
+ *   1. lecture analogique du potentiometre (0..1023)
+ *   2. lissage par moyenne glissante exponentielle (supprime le bruit)
+ *   3. conversion en angle borne aux limites mecaniques du servo
+ *   4. zone morte : on ignore les variations inferieures a DEADBAND_DEG
+ *   5. limitation de vitesse : le servo avance d'au plus MAX_STEP_DEG par cycle
+ *
+ * Alimentation : les servos (MG996R / SG90) doivent etre alimentes par une
+ * source 5-6 V externe capable de fournir plusieurs amperes. Ne pas les
+ * alimenter par la broche 5V du Nano. Relier la masse (GND) de l'alimentation
+ * a celle du Nano.
+ *
+ * Calibration : passer DEBUG_SERIAL a true, ouvrir le moniteur serie a
+ * 115200 bauds et tourner chaque potentiometre doucement pour trouver les
+ * butees reelles de votre bras, puis ajuster minAngle / maxAngle ci-dessous.
+ */
 
 #include <Servo.h>
 
-Servo servo1;  //pin:8   0 - 140
-Servo servo2;  //pin:9   50 - 90
-Servo servo3;  //pin:10  40 - 110
+// ---------------------------------------------------------------------------
+// Configuration generale
+// ---------------------------------------------------------------------------
 
-int middle1 = 120;
-int middle2 = 50;
-int middle3 = 60;
+const unsigned long LOOP_PERIOD_MS = 20;   // 50 Hz, cadence de rafraichissement des servos
+const float SMOOTHING_FACTOR = 0.15f;      // 0 < alpha <= 1 : plus petit = plus lisse mais plus lent
+const int DEADBAND_DEG = 1;                // variation minimale (en degres) avant de bouger
+const int MAX_STEP_DEG = 3;                // vitesse max : 3 deg / 20 ms = 150 deg/s
 
-int potan1Pin = 15;
-int potan2Pin = 14;
-int potan3Pin = 13;
+const int ADC_MIN = 0;                     // valeur lue potentiometre en butee basse
+const int ADC_MAX = 1023;                  // valeur lue potentiometre en butee haute
 
-int potans1Value = 0;
-int potans2Value = 0;
-int potans3Value = 0;
+const bool DEBUG_SERIAL = false;           // true : affiche les angles sur le port serie
+const unsigned long SERIAL_BAUD = 115200;
+const unsigned long DEBUG_PERIOD_MS = 200;
 
-int positions[7][3] = { 
-  { middle1 , middle2 , middle3  },
-  { middle1 + 40 , middle2 , middle3 + 20  },
-  { middle1 + 40 , middle2 + 20 , middle3 - 20  },
-  { middle1 + 40 , middle2 + 20 , middle3 + 20  },
-  { middle1 - 40 , middle2 + 20 , middle3 - 20  },
-  { middle1 - 40 , middle2 - 20 , middle3 + 20  },
-  { middle1 - 40 , middle2 - 20 , middle3 - 20  }  
+// ---------------------------------------------------------------------------
+// Description des articulations
+// ---------------------------------------------------------------------------
+
+// Parametres fixes d'une articulation (cablage et butees).
+struct JointConfig {
+  const char *name;   // nom affiche en mode debug
+  uint8_t potPin;     // entree analogique du potentiometre
+  uint8_t servoPin;   // sortie de commande du servo
+  int minAngle;       // butee basse autorisee (degres)
+  int maxAngle;       // butee haute autorisee (degres)
+  bool inverted;      // true : inverse le sens potentiometre -> servo
 };
 
-void setup() {
-  servo1.attach( 8 ); 
-  servo2.attach( 9 ); 
-  servo3.attach( 10 ); 
+// Etat d'une articulation, mis a jour a chaque cycle.
+struct JointState {
+  Servo servo;
+  float filteredAdc;  // lecture lissee du potentiometre
+  int targetAngle;    // angle demande apres zone morte
+  int currentAngle;   // angle reellement envoye au servo
+};
 
-  Serial.begin(9600);
-  while (!Serial) {
-    ; // wait for serial port to connect. Needed for native USB port only
-  }  
-  axisMove( 0 );
+// Limites par defaut : a ajuster selon votre montage (voir "Calibration").
+// Les plages epaule / coude reprennent les valeurs mesurees du code d'origine.
+const JointConfig JOINTS[] = {
+  //  nom        pot  servo  min  max  inverse
+  { "base",     A0,  3,     0,   180, false },
+  { "epaule",   A1,  5,     50,  130, false },
+  { "coude",    A2,  6,     40,  110, false },
+  { "pince",    A3,  9,     30,  90,  false },
+};
+
+const uint8_t JOINT_COUNT = sizeof(JOINTS) / sizeof(JOINTS[0]);
+
+JointState states[JOINT_COUNT];
+
+// ---------------------------------------------------------------------------
+// Fonctions utilitaires
+// ---------------------------------------------------------------------------
+
+// Convertit une lecture lissee du potentiometre en angle borne.
+int adcToAngle(const JointConfig &joint, float adcValue) {
+  long adc = constrain((long)(adcValue + 0.5f), ADC_MIN, ADC_MAX);
+  long angle = joint.inverted
+                 ? map(adc, ADC_MIN, ADC_MAX, joint.maxAngle, joint.minAngle)
+                 : map(adc, ADC_MIN, ADC_MAX, joint.minAngle, joint.maxAngle);
+  return constrain((int)angle, joint.minAngle, joint.maxAngle);
+}
+
+// Rapproche "current" de "target" d'au plus "maxStep".
+int stepTowards(int current, int target, int maxStep) {
+  int delta = constrain(target - current, -maxStep, maxStep);
+  return current + delta;
+}
+
+// Lit, lisse et convertit la consigne d'une articulation.
+void updateTarget(const JointConfig &config, JointState &state) {
+  int raw = analogRead(config.potPin);
+  state.filteredAdc += SMOOTHING_FACTOR * (raw - state.filteredAdc);
+
+  int requested = adcToAngle(config, state.filteredAdc);
+  if (abs(requested - state.targetAngle) > DEADBAND_DEG) {
+    state.targetAngle = requested;
+  }
+}
+
+// Fait avancer le servo vers sa consigne en respectant la vitesse max.
+void updateServo(JointState &state) {
+  int next = stepTowards(state.currentAngle, state.targetAngle, MAX_STEP_DEG);
+  if (next != state.currentAngle) {
+    state.currentAngle = next;
+    state.servo.write(state.currentAngle);
+  }
+}
+
+void printDebug() {
+  for (uint8_t i = 0; i < JOINT_COUNT; i++) {
+    Serial.print(JOINTS[i].name);
+    Serial.print(F("="));
+    Serial.print(states[i].currentAngle);
+    Serial.print(F(" (adc "));
+    Serial.print((int)states[i].filteredAdc);
+    Serial.print(F(")  "));
+  }
+  Serial.println();
+}
+
+// ---------------------------------------------------------------------------
+// Programme principal
+// ---------------------------------------------------------------------------
+
+void setup() {
+  if (DEBUG_SERIAL) {
+    Serial.begin(SERIAL_BAUD);
+  }
+
+  for (uint8_t i = 0; i < JOINT_COUNT; i++) {
+    const JointConfig &config = JOINTS[i];
+    JointState &state = states[i];
+
+    // Le filtre demarre sur la position actuelle du potentiometre
+    // pour eviter une rampe parasite au demarrage.
+    state.filteredAdc = analogRead(config.potPin);
+    state.targetAngle = adcToAngle(config, state.filteredAdc);
+    state.currentAngle = state.targetAngle;
+
+    // write() avant attach() : le premier signal envoye est deja le bon angle,
+    // le servo ne passe pas par 90 degres a la mise sous tension.
+    state.servo.write(state.currentAngle);
+    state.servo.attach(config.servoPin);
+  }
 }
 
 void loop() {
-  
-  //readPotans();
-/*
-  int i = 40;
-  while(i < 140  ) {
-    i++;
-    axisMove( 3 , i );
-      Serial.println( i );
-      delay(100);
+  static unsigned long lastUpdateMs = 0;
+  static unsigned long lastDebugMs = 0;
 
-  }*/
-  
-
-
-   while (Serial.available() > 0) {
-
-    String cmd = Serial.readString();
-    char fchar = cmd.charAt(1);
-    String number = "no";
-    if ( fchar == ' ' ) {
-      number = "yes";
-      //Serial.println( "number sended." );
-      int servoNumber = getValue( cmd , ' ' , 0).toInt();
-      int degree = getValue( cmd , ' ' , 1).toInt();
-
-      axisMove( servoNumber, degree ); 
-      
-    } else {
-       
-      String pos1str = getValue( cmd , ',' , 0);
-      String pos2str = getValue( cmd , ',' , 1);
-      String pos3str = getValue( cmd , ',' , 2);
-  
-      int pos1 = pos1str.toInt();
-      int pos2 = pos2str.toInt();
-      int pos3 = pos3str.toInt();
-  
-      axisMove( pos1 , pos2 , pos3 );
-      
-      //Serial.println( " komut : " + pos1str + "  ," + pos2str + "  ," + pos3str ); // 139,120,55
-    }
-   }
-  
-   
-}
-
-int readPotans(){
-  delay(10);
-  potans1Value  = analogRead(potan1Pin);
-  potans1Value = map( potans1Value , 0 , 1000 , 0 , 180 );
-  axisMove( 1 , potans1Value );
-
-  potans2Value  = analogRead(potan2Pin);
-  potans2Value = map( potans2Value , 0 , 1000 , 50 , 90 );
-  axisMove( 2 , potans2Value );
-
-  potans3Value  = analogRead(potan3Pin);
-  potans3Value = map( potans3Value , 0 , 1000 , 40 , 110 );
-  axisMove( 3 , potans3Value );
-
-  Serial.println( potans3Value );
-  
-}
-
-int axisMove( int positionIndex ) {  
-  servo1.write( positions[positionIndex][0] );
-  servo2.write( positions[positionIndex][1] );
-  servo3.write( positions[positionIndex][2] );
-  
-  return 0;
-}
-
-int axisMove( int s1 , int s2 , int s3 ) {  
-  servo1.write( s1 );
-  servo2.write( s2 );
-  servo3.write( s3 );
-  
-  return 0;
-}
-
-int axisMove( int servoNumber , int degree ) {
-  
-  if ( servoNumber == 1 ) {
-      servo1.write(degree);
+  unsigned long now = millis();
+  if (now - lastUpdateMs < LOOP_PERIOD_MS) {
+    return;
   }
-  if ( servoNumber == 2 ) {
-      servo2.write(degree);
+  lastUpdateMs = now;
+
+  for (uint8_t i = 0; i < JOINT_COUNT; i++) {
+    updateTarget(JOINTS[i], states[i]);
+    updateServo(states[i]);
   }
-  if ( servoNumber == 3 ) {
-      servo3.write(degree);
+
+  if (DEBUG_SERIAL && now - lastDebugMs >= DEBUG_PERIOD_MS) {
+    lastDebugMs = now;
+    printDebug();
   }
-  
 }
-
-String getValue(String data, char separator, int index){
-    int found = 0;
-    int strIndex[] = { 0, -1 };
-    int maxIndex = data.length() - 1;
-
-    for (int i = 0; i <= maxIndex && found <= index; i++) {
-        if (data.charAt(i) == separator || i == maxIndex) {
-            found++;
-            strIndex[0] = strIndex[1] + 1;
-            strIndex[1] = (i == maxIndex) ? i+1 : i;
-        }
-    }
-    return found > index ? data.substring(strIndex[0], strIndex[1]) : "";
-}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
