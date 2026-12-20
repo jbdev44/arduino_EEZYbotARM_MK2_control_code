@@ -1,22 +1,28 @@
 # EEZYbotARM MK2 — pilotage par potentiomètres (Arduino Nano)
 
 Programme Arduino pour piloter le bras [EEZYbotARM MK2](https://www.thingiverse.com/thing:1454048)
-avec **4 potentiomètres**, un par servo, sur un **Arduino Nano**.
+avec **4 potentiomètres** (un par servo) et **2 boutons** d'enregistrement / lecture, sur un **Arduino Nano**.
 
 ![EEZYbotARM MK2](mk2.jpg)
 
 ## Câblage
 
-| Articulation | Potentiomètre (curseur) | Servo (signal) | Plage par défaut |
-|---|---|---|---|
-| Base | A0 | D3 | 0° – 180° |
-| Épaule (bras principal) | A1 | D5 | 50° – 130° |
-| Coude (bras horizontal) | A2 | D6 | 40° – 110° |
-| Pince | A3 | D9 | 30° – 90° |
+| Articulation | Potentiomètre (curseur) | Servo (signal) | Modèle | Plage par défaut |
+|---|---|---|---|---|
+| Pince (crochet) | A0 | D3 | SG90 | 30° – 90° |
+| Base rotative | A1 | D4 | MG996R | 0° – 180° |
+| Hauteur | A2 | D5 | MG996R | 40° – 110° |
+| Avant / arrière | A3 | D6 | MG996R | 50° – 130° |
+
+| Bouton | Broche | Rôle |
+|---|---|---|
+| Enregistrer | D7 | appui court : mémorise la position ; appui long (1 s) : efface tout |
+| Lecture | D8 | lance / arrête la lecture en boucle des positions mémorisées |
 
 - Potentiomètres (10 kΩ conseillés) : une extrémité sur **5V**, l'autre sur **GND**, le curseur sur l'entrée analogique.
 - Servos : alimentation **5–6 V externe** (2 A minimum, les MG996R consomment beaucoup). Ne pas alimenter les servos par la broche 5V du Nano.
 - Relier la **masse de l'alimentation des servos au GND du Nano**.
+- Boutons : entre la broche (D7 ou D8) et **GND**, sans résistance (pull-up interne activé).
 
 ## Installation
 
@@ -38,6 +44,16 @@ La bibliothèque `Servo` est incluse avec l'IDE Arduino.
 
 Au démarrage, les servos prennent directement la position des potentiomètres, sans passer par 90°.
 
+### Enregistrer et rejouer un mouvement
+
+1. En mode manuel, placer le bras avec les potentiomètres puis appuyer brièvement sur **D7** : la position est mémorisée (20 positions maximum).
+2. Répéter pour chaque étape du mouvement.
+3. Appuyer sur **D8** : le bras enchaîne les positions en boucle (50°/s, pause de 0,5 s sur chaque position).
+4. Appuyer de nouveau sur **D8** pour revenir en mode manuel : le bras rejoint doucement la position des potentiomètres.
+5. Appui long (1 s) sur **D7** en mode manuel : efface toutes les positions.
+
+Les positions sont gardées en RAM : elles sont perdues à la mise hors tension.
+
 ## Calibration
 
 Les butées dépendent de votre montage. Pour les régler :
@@ -56,5 +72,8 @@ Sur le MK2, l'épaule et le coude se gênent mutuellement : vérifiez les butée
 | `LOOP_PERIOD_MS` | période de rafraîchissement | 20 ms |
 | `SMOOTHING_FACTOR` | lissage (plus petit = plus lisse) | 0.15 |
 | `DEADBAND_DEG` | zone morte | 1° |
-| `MAX_STEP_DEG` | vitesse maximale par cycle | 3° |
+| `MAX_STEP_DEG` | vitesse maximale par cycle (manuel) | 3° |
+| `PLAYBACK_STEP_DEG` | vitesse par cycle en lecture | 1° |
+| `POSE_HOLD_MS` | pause sur chaque position en lecture | 500 ms |
+| `MAX_RECORDED_POSES` | nombre de positions mémorisables | 20 |
 | `DEBUG_SERIAL` | affichage des angles sur le port série | `false` |
