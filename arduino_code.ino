@@ -8,8 +8,8 @@
  * Cablage :
  *   A0 -> potentiometre pince          -> servo D6 (SG90)
  *   A1 -> potentiometre base rotative  -> servo D5 (MG996R)
- *   A2 -> potentiometre hauteur        -> servo D3 (MG996R)
- *   A3 -> potentiometre avant/arriere  -> servo D4 (MG996R)
+ *   A2 -> potentiometre hauteur        -> servo D4 (MG996R)
+ *   A3 -> potentiometre avant/arriere  -> servo D3 (MG996R)
  *   D7 -> bouton ENREGISTRER (vers GND, pull-up interne)
  *   D8 -> bouton LECTURE     (vers GND, pull-up interne)
  *
@@ -99,8 +99,8 @@ const JointConfig JOINTS[] = {
   //  nom             pot  servo  min  max  inverse
   { "pince",         A0,  6,     30,  90,  false },  // SG90
   { "base",          A1,  5,     0,   180, false },  // MG996R
-  { "hauteur",       A2,  3,     40,  110, false },  // MG996R
-  { "avant_arriere", A3,  4,     50,  130, false },  // MG996R
+  { "hauteur",       A2,  4,     40,  110, false },  // MG996R
+  { "avant_arriere", A3,  3,     50,  130, false },  // MG996R
 };
 
 const uint8_t JOINT_COUNT = sizeof(JOINTS) / sizeof(JOINTS[0]);
