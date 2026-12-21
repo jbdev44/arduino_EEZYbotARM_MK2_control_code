@@ -42,7 +42,7 @@ La bibliothèque `Servo` est incluse avec l'IDE Arduino.
 4. zone morte (`DEADBAND_DEG`) pour supprimer les tremblements ;
 5. limitation de vitesse (`MAX_STEP_DEG` par cycle) pour des mouvements doux.
 
-Au démarrage, les servos prennent directement la position des potentiomètres, sans passer par 90°.
+Au démarrage, chaque servo se place au milieu de sa plage (50 %), puis rejoint en douceur la position de son potentiomètre.
 
 ### Enregistrer et rejouer un mouvement
 

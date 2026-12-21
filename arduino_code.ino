@@ -28,6 +28,9 @@
  *   4. zone morte : on ignore les variations inferieures a DEADBAND_DEG
  *   5. limitation de vitesse : le servo avance d'au plus MAX_STEP_DEG par cycle
  *
+ * Demarrage : chaque servo se place au milieu de sa plage (50 %), puis
+ * rejoint la position de son potentiometre a vitesse limitee.
+ *
  * Alimentation : les servos doivent etre alimentes par une source 5-6 V
  * externe (2 A minimum pour 3 MG996R). Ne pas les alimenter par la broche 5V
  * du Nano. Relier la masse (GND) de l'alimentation a celle du Nano.
@@ -322,10 +325,10 @@ void setup() {
     const JointConfig &config = JOINTS[i];
     JointState &state = states[i];
 
-    // Le filtre demarre sur la position actuelle du potentiometre
-    // pour eviter une rampe parasite au demarrage.
-    state.filteredAdc = analogRead(config.potPin);
-    state.potAngle = adcToAngle(config, state.filteredAdc);
+    // Demarrage a mi-course (50 %) : chaque servo se place au milieu de sa
+    // plage, puis rejoint en douceur la position de son potentiometre.
+    state.filteredAdc = (ADC_MIN + ADC_MAX) / 2.0f;
+    state.potAngle = (config.minAngle + config.maxAngle) / 2;
     state.currentAngle = state.potAngle;
 
     // write() avant attach() : le premier signal envoye est deja le bon angle,
