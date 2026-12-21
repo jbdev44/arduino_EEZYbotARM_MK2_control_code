@@ -9,10 +9,10 @@ avec **4 potentiomètres** (un par servo) et **2 boutons** d'enregistrement / le
 
 | Articulation | Potentiomètre (curseur) | Servo (signal) | Modèle | Plage par défaut |
 |---|---|---|---|---|
-| Pince (crochet) | A0 | D3 | SG90 | 30° – 90° |
-| Base rotative | A1 | D4 | MG996R | 0° – 180° |
-| Hauteur | A2 | D5 | MG996R | 40° – 110° |
-| Avant / arrière | A3 | D6 | MG996R | 50° – 130° |
+| Pince (crochet) | A0 | D6 | SG90 | 30° – 90° |
+| Base rotative | A1 | D5 | MG996R | 0° – 180° |
+| Hauteur | A2 | D3 | MG996R | 40° – 110° |
+| Avant / arrière | A3 | D4 | MG996R | 50° – 130° |
 
 | Bouton | Broche | Rôle |
 |---|---|---|
